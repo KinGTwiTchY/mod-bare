@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.4
+
+- The mod now takes every clothing item off. It only keeps one item on when it has seen the game
+  dress a ped again after the ped lost every garment. It then keeps that ped's least visible item
+  and stops stripping that ped, so no strip loop starts.
+- It logs `bare: the game dressed a ped again; one item stays on that ped now` the first time this
+  happens for each ped.
+
 ## v0.1.3
 
 - Fixed: the player's pants stayed on. The mod's "leave one item on so the game does not re-dress

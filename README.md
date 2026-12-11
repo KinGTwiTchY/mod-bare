@@ -49,9 +49,10 @@ auto = "false"       # "true" starts with stripping on
   off makes the ped invisible.
 - The mod takes the big garments off first: pants, skirts and underwear before tops, and tops
   before shoes and hats. Hair comes off last.
-- The game dresses a ped in default clothes when no item is left. When a ped wears a small item
-  (a necklace, watch, shoes, a hat), the mod leaves that one on, so the game does not put clothes
-  back. It never leaves a shirt, pants or another garment on in its place.
+- The mod takes every clothing item off by default. If the game then dresses a ped in default
+  clothes, the mod sees it on the next check, keeps that ped's least visible item on and stops
+  stripping that ped. It logs `bare: the game dressed a ped again; one item stays on that ped
+  now`, so a strip loop cannot start.
 - Hair is an item too. Hair and facial hair come off with the rest.
 - It starts at most 12 peds per second, so a busy street clears over several seconds.
 - A ped the game refuses to change gets 3 tries, then waits 60 seconds.
