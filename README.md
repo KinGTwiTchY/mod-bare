@@ -42,8 +42,11 @@ auto = "false"       # "true" starts with stripping on
 - The mod reads the game's wardrobe list and the kinds table to tell clothing from body and skin
   parts. It never takes a body part off.
 - Each clothing item comes off with the game's own per-item call, which changes the ped at once.
-- The wardrobe list does not know every item. Some of the player's own clothes have hashes that
-  are not in it. The mod takes those off too, as a normal garment.
+- It reads the list again every 10 seconds while stripping is on. The game adds clothes to that
+  list as it streams them in, and the player's own clothes were missing from the first read. The
+  player is checked again after each read, so clothes that arrive late still come off.
+- A piece the list does not name stays on. Such pieces can be body or skin meshes, and taking one
+  off makes the ped invisible.
 - The game dresses a ped in default clothes when no item is left. The mod therefore leaves one
   small item on (a necklace, watch, ring and the like). Without it, the game puts clothes back.
 - Hair is an item too. Hair and facial hair come off with the rest.

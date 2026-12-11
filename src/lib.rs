@@ -37,9 +37,8 @@ viper::register!(register);
 const PEDS_PER_TICK: usize = 12;
 /// The timer clears its list of handled peds after this many passes, to catch reused handles.
 const RESCAN_TICKS: u32 = 60;
-/// Piece kinds the catalog does not know still come off: treated as a normal garment.
-const UNKNOWN_RANK: u8 = 3;
-
+/// The mod re-reads the wardrobe list every this many passes: clothes stream in over time.
+const CATALOG_RELOAD_TICKS: u32 = 10;
 /// Hair and facial hair rank: never counted as a garment and never left on in place of one.
 const HAIR_RANK: u8 = 9;
 
@@ -120,8 +119,18 @@ fn load_kept_kinds(m: &mut Reader) -> Option<BTreeMap<u32, bool>> {
     (!kept.is_empty()).then_some(kept)
 }
 
-/// Clothing pieces: hash -> how good a piece is to leave on (0 is least visible).
-fn load_catalog() -> Option<BTreeMap<u32, u8>> {
+/// The game's wardrobe: which pieces are clothing, and the kind of every piece.
+#[derive(Clone)]
+struct Catalog {
+    /// Clothing pieces: hash -> how good a piece is to leave on (0 is least visible).
+    clothing: BTreeMap<u32, u8>,
+    /// Every wardrobe piece: hash -> its kind (0 when no record names one).
+    kinds: BTreeMap<u32, u32>,
+    /// How many wardrobe pieces the game held when this was read.
+    pieces: usize,
+}
+
+fn load_catalog() -> Option<Catalog> {
     let mut m = Reader::default();
     if m.get::<[u8; 7]>(game_addr(PIECES_SITE))? != PIECES_SITE_BYTES {
         viper::log!("bare: the game's wardrobe code does not match; cannot read the clothing list");
@@ -166,6 +175,7 @@ fn load_catalog() -> Option<BTreeMap<u32, u8>> {
     }
 
     let mut out = BTreeMap::new();
+    let mut kinds = BTreeMap::new();
     for (&hash, &rec) in &recs {
         // A piece can inherit its kind from a parent piece.
         let mut at = Some(rec);
@@ -173,6 +183,7 @@ fn load_catalog() -> Option<BTreeMap<u32, u8>> {
             let Some(r) = at else { break };
             let kind = m.get::<u32>(r + PIECE_KIND).unwrap_or(0);
             if kind != 0 {
+                kinds.insert(hash, kind);
                 // Only kinds the kinds table marks as not body/skin may come off.
                 if kept.get(&kind).copied() == Some(false) {
                     out.insert(hash, rank_of(kind));
@@ -185,12 +196,11 @@ fn load_catalog() -> Option<BTreeMap<u32, u8>> {
                 .and_then(|h| recs.get(&h).copied());
         }
     }
-    viper::log!(
-        "bare: {} clothing pieces of {} wardrobe pieces (body and skin protected)",
-        out.len(),
-        recs.len()
-    );
-    (!out.is_empty()).then_some(out)
+    (!out.is_empty()).then_some(Catalog {
+        clothing: out,
+        kinds,
+        pieces: recs.len(),
+    })
 }
 
 fn rank_of(kind: u32) -> u8 {
@@ -243,15 +253,19 @@ struct Store {
     on: Cell<bool>,
     /// What the player wore when stripping was last switched on.
     saved: RefCell<Option<Vec<Item>>>,
-    catalog: RefCell<Option<BTreeMap<u32, u8>>>,
+    catalog: RefCell<Option<Catalog>>,
     /// Peds already stripped, so each one is handled once per rescan.
     done: RefCell<BTreeMap<[u64; 2], ()>>,
     /// Peds the game would not dress, with the number of failed tries.
     failed: RefCell<BTreeMap<[u64; 2], u8>>,
     /// Whether the player's clothing list was logged since the last switch-on.
     player_logged: Cell<bool>,
+    /// Whether the player was handled since the wardrobe list was last re-read.
+    player_stripped: Cell<bool>,
     ticks: Cell<u32>,
     warned: Cell<bool>,
+    /// The wardrobe piece count the log last spoke about.
+    pieces: Cell<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -271,8 +285,10 @@ fn register(m: &mut Mod) {
         done: RefCell::new(BTreeMap::new()),
         failed: RefCell::new(BTreeMap::new()),
         player_logged: Cell::new(false),
+        player_stripped: Cell::new(false),
         ticks: Cell::new(0),
         warned: Cell::new(false),
+        pieces: Cell::new(0),
     });
 
     m.description("Takes all clothing off the player and every NPC, including NPCs that load later.");
@@ -285,6 +301,8 @@ fn register(m: &mut Mod) {
             s.done.borrow_mut().clear();
             s.failed.borrow_mut().clear();
             s.player_logged.set(false);
+            s.player_stripped.set(false);
+            *s.catalog.borrow_mut() = None;
             if !on_now {
                 let _ = g.notify("Clothes stay off; Ctrl+F10 dresses the player");
                 return Ok(());
@@ -322,9 +340,31 @@ fn register(m: &mut Mod) {
             if !s.on.get() {
                 return Ok(Flow::Continue);
             }
+            let ticks = s.ticks.get().wrapping_add(1);
+            s.ticks.set(ticks);
+            if ticks % RESCAN_TICKS == 0 {
+                s.done.borrow_mut().clear();
+                s.failed.borrow_mut().clear();
+            }
+            // The game streams clothes in as it runs, so its wardrobe list grows. Read it again
+            // now and then, or a garment that arrived after the first read never matches.
+            if ticks % CATALOG_RELOAD_TICKS == 0 {
+                *s.catalog.borrow_mut() = None;
+                s.player_stripped.set(false);
+            }
             if s.catalog.borrow().is_none() {
                 match load_catalog() {
-                    Some(c) => *s.catalog.borrow_mut() = Some(c),
+                    Some(c) => {
+                        if c.pieces != s.pieces.get() {
+                            s.pieces.set(c.pieces);
+                            viper::log!(
+                                "bare: {} clothing pieces of {} wardrobe pieces (body and skin protected)",
+                                c.clothing.len(),
+                                c.pieces
+                            );
+                        }
+                        *s.catalog.borrow_mut() = Some(c);
+                    }
                     None => {
                         if !s.warned.get() {
                             s.warned.set(true);
@@ -337,12 +377,6 @@ fn register(m: &mut Mod) {
             let Some(cat) = s.catalog.borrow().clone() else {
                 return Ok(Flow::Continue);
             };
-            let ticks = s.ticks.get().wrapping_add(1);
-            s.ticks.set(ticks);
-            if ticks % RESCAN_TICKS == 0 {
-                s.done.borrow_mut().clear();
-                s.failed.borrow_mut().clear();
-            }
 
             // The player first, then every other loaded ped, so PEDs that load later are
             // stripped too, wherever they are.
@@ -354,15 +388,20 @@ fn register(m: &mut Mod) {
             let mut modified = 0usize;
             if let Some(me) = me.as_ref() {
                 if let Some(key) = me_key {
-                    if !s.done.borrow().contains_key(&key) && !blocked(&s, &key) {
+                    // The player is handled once per wardrobe read, not once per pass: the
+                    // game's clothing list grows, and a garment that arrives late still comes off.
+                    if !s.player_stripped.get() && !blocked(&s, &key) {
                         // One list of the player's own clothes per switch-on, for diagnosis.
                         let verbose = !s.player_logged.get();
                         if verbose {
                             s.player_logged.set(true);
                         }
                         match strip_ped(g, me, &cat, verbose) {
-                            Ok(Outcome::Modified) => modified += 1,
-                            Ok(Outcome::Done) => {}
+                            Ok(Outcome::Modified) => {
+                                modified += 1;
+                                s.player_stripped.set(true);
+                            }
+                            Ok(Outcome::Done) => s.player_stripped.set(true),
                             _ => fail(&s, &key),
                         }
                     }
@@ -423,7 +462,7 @@ fn fail(s: &Rc<Store>, key: &[u64; 2]) {
 fn strip_ped(
     g: &Game<'_>,
     ped: &Ped<'_>,
-    cat: &BTreeMap<u32, u8>,
+    cat: &Catalog,
     verbose: bool,
 ) -> Result<Outcome> {
     if !ped.is_alive() {
@@ -433,20 +472,20 @@ fn strip_ped(
     let items = outfit.items(g);
     if verbose {
         for it in &items {
-            let rank = cat.get(&it.hash).copied().unwrap_or(255);
-            viper::log!("bare: player item {:08x} rank {rank}", it.hash);
+            let rank = cat.clothing.get(&it.hash).copied().unwrap_or(255);
+            let kind = cat.kinds.get(&it.hash).copied().unwrap_or(0);
+            viper::log!("bare: player item {:08x} rank {rank} kind {kind:08x}", it.hash);
         }
     }
     if items.len() <= 1 {
         outfit.release(g);
         return Ok(Outcome::Done);
     }
-    // Hair does not count as clothing: the game still resets a ped that wears only hair.
-    // Pieces the catalog does not list are taken as garments: the player's own clothes are not
-    // always in the wardrobe list, and skipping them left the pants on.
+    // Only pieces the catalog calls clothing come off. Everything else the ped wears is a body
+    // or skin mesh: taking one off makes the ped invisible.
     let mut remove: Vec<(u8, u32)> = items
         .iter()
-        .map(|it| (cat.get(&it.hash).copied().unwrap_or(UNKNOWN_RANK), it.hash))
+        .filter_map(|it| cat.clothing.get(&it.hash).map(|&rank| (rank, it.hash)))
         .collect();
     let garments = remove.iter().filter(|(rank, _)| *rank != HAIR_RANK).count();
     if garments == 0 && remove.len() <= 1 {
