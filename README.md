@@ -1,0 +1,69 @@
+# Bare
+
+A VIper mod for GTA VI. It takes the clothing off the player and off every NPC the game loads.
+
+**Ctrl+F9** switches stripping on or off. **Ctrl+F10** puts the player's own clothes back and
+switches stripping off.
+
+While stripping is on:
+
+- every loaded NPC loses its clothing, wherever it is;
+- NPCs that load later are stripped within a few seconds;
+- if the game puts clothes back, the mod takes them off again.
+
+Each time you switch stripping on, the mod saves what the player wears at that moment, so
+Ctrl+F10 puts back the most recent clothes.
+
+## Content note
+
+This mod removes clothing from fictional characters. It has no nudity of its own: the game's
+model shows under the removed items. Post and use it only where such content is allowed.
+
+## Install
+
+1. Copy `viper_bare.dll` into the game's `mods` folder.
+2. Optional: copy `viper_bare.toml` next to it to change the keys or the timer.
+3. Start the game through VIper.
+
+## Settings (`viper_bare.toml`)
+
+```toml
+[keys]
+strip_all = "Ctrl+F9"     # switch stripping on or off
+dress_player = "Ctrl+F10" # put the player's saved clothes back
+
+[mod]
+interval_ms = "1000" # how often the mod looks for clothes to take off
+auto = "false"       # "true" starts with stripping on
+```
+
+## How it works
+
+- The mod reads the game's wardrobe list and the kinds table to tell clothing from body and skin
+  parts. It never takes a body part off.
+- It edits the ped's own outfit and then dresses the ped with the result. That path works for
+  NPCs, which the simpler per-item call does not cover.
+- The game dresses a ped in default clothes when no item is left. The mod therefore leaves one
+  small item on (a necklace, watch, ring and the like). Without it, the game puts clothes back.
+- Hair is an item too. Hair and facial hair come off with the rest.
+- It starts at most 12 peds per second, so a busy street clears over several seconds.
+- A ped the game refuses to dress gets 3 tries, then waits 60 seconds.
+
+## Build
+
+Needs the Rust toolchain and the `x86_64-pc-windows-msvc` target.
+
+```sh
+cargo build --release --locked
+```
+
+The DLL is `target/x86_64-pc-windows-msvc/release/viper_bare.dll`.
+
+The mod needs VIper 0.2.25-beta.2. The game's wardrobe addresses are for the game build that
+version targets. A new game build can move them; the mod then logs
+`the game's wardrobe code does not match` in `viper-bare.log` and does nothing.
+
+## License
+
+GPL-3.0-or-later. The clothing kind list and the wardrobe addresses come from the VIper SDK's
+`npc-slot-unequip` example.

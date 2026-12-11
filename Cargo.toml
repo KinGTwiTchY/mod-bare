@@ -1,0 +1,28 @@
+[package]
+name = "viper-bare"
+description = "Takes all clothing off the player and the NPCs near them."
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# A mod is its own workspace.
+[workspace]
+
+[lib]
+name = "viper_bare"
+crate-type = ["cdylib"]
+
+[dependencies]
+viper = { git = "https://github.com/viper-community/viper", rev = "cf38a6050db8aeb0601b4712bb035d1071f13c18" }
+viper-rt = { git = "https://github.com/viper-community/viper", rev = "cf38a6050db8aeb0601b4712bb035d1071f13c18" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false
+strip = true

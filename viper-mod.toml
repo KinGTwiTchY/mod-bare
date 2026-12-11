@@ -1,0 +1,10 @@
+# What the VIper marketplace needs to know about this mod. The version is the one in Cargo.toml.
+id = "bare"
+dll = "viper_bare.dll"
+name = "Bare"
+description = "Takes all clothing off the player and every NPC, including NPCs that load later."
+license = "GPL-3.0-or-later"
+abi = 2
+# upstream = "https://github.com/<owner>/<repo>"   # the repository this one was forked from
+# ui = "viper_mod.ui.html"     # optional launcher settings page, in the repository root
+# thumbnail = "thumbnail.png"  # optional catalog picture
