@@ -42,9 +42,11 @@ auto = "false"       # "true" starts with stripping on
 - The mod reads the game's wardrobe list and the kinds table to tell clothing from body and skin
   parts. It never takes a body part off.
 - Each clothing item comes off with the game's own per-item call, which changes the ped at once.
-- It reads the list again every 10 seconds while stripping is on. The game adds clothes to that
-  list as it streams them in, and the player's own clothes were missing from the first read. The
-  player is checked again after each read, so clothes that arrive late still come off.
+- It reads the list once. If a ped wears a piece the list does not name at all, it reads the list
+  again, because the game adds clothes to that list as it streams them in. A read walks every
+  wardrobe piece, so a ped that keeps one unnamed piece cannot make the mod read the list more than
+  once every 30 seconds. The player is checked again after each read, so clothes that arrive late
+  still come off.
 - A piece the list does not name stays on. Such pieces can be body or skin meshes, and taking one
   off makes the ped invisible.
 - The mod takes the big garments off first: pants, skirts and underwear before tops, and tops

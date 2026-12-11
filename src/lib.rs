@@ -37,8 +37,12 @@ viper::register!(register);
 const PEDS_PER_TICK: usize = 12;
 /// The timer clears its list of handled peds after this many passes, to catch reused handles.
 const RESCAN_TICKS: u32 = 60;
-/// The mod re-reads the wardrobe list every this many passes: clothes stream in over time.
-const CATALOG_RELOAD_TICKS: u32 = 10;
+/// The shortest gap between two wardrobe reads, in passes.
+///
+/// A read walks every wardrobe piece in game memory, so it is not free. The list only grows when
+/// the game streams clothes in, and reading it does not change that. One unnamed piece must
+/// therefore not make the mod read the whole list on every pass.
+const UNNAMED_RELOAD_TICKS: u32 = 30;
 /// Hair and facial hair rank: never counted as a garment and never left on in place of one.
 const HAIR_RANK: u8 = 9;
 /// Ranks up to this one are small enough to leave on instead of a garment.
@@ -295,6 +299,8 @@ struct Store {
     bare: RefCell<BTreeSet<[u64; 2]>>,
     /// Peds the game dressed again: these keep one item on from then on.
     spare: RefCell<BTreeSet<[u64; 2]>>,
+    /// The first pass in which the wardrobe list may be read again.
+    reload_at: Cell<u32>,
     ticks: Cell<u32>,
     warned: Cell<bool>,
     /// The wardrobe piece count the log last spoke about.
@@ -304,9 +310,9 @@ struct Store {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Outcome {
     /// Nothing to do: the ped is dressed down already, or is not alive.
-    Done,
+    Done { unnamed: bool },
     /// Clothes came off; `kept_item` says whether an item stayed on so the game would not re-dress.
-    Modified { kept_item: bool },
+    Modified { kept_item: bool, unnamed: bool },
 }
 
 fn register(m: &mut Mod) {
@@ -321,6 +327,7 @@ fn register(m: &mut Mod) {
         player_stripped: Cell::new(false),
         bare: RefCell::new(BTreeSet::new()),
         spare: RefCell::new(BTreeSet::new()),
+        reload_at: Cell::new(0),
         ticks: Cell::new(0),
         warned: Cell::new(false),
         pieces: Cell::new(0),
@@ -383,12 +390,6 @@ fn register(m: &mut Mod) {
                 s.done.borrow_mut().clear();
                 s.failed.borrow_mut().clear();
             }
-            // The game streams clothes in as it runs, so its wardrobe list grows. Read it again
-            // now and then, or a garment that arrived after the first read never matches.
-            if ticks % CATALOG_RELOAD_TICKS == 0 {
-                *s.catalog.borrow_mut() = None;
-                s.player_stripped.set(false);
-            }
             if s.catalog.borrow().is_none() {
                 match load_catalog() {
                     Some(c) => {
@@ -401,6 +402,8 @@ fn register(m: &mut Mod) {
                             );
                         }
                         *s.catalog.borrow_mut() = Some(c);
+                        // A fresh read can name pieces the last one did not: check the player again.
+                        s.player_stripped.set(false);
                     }
                     None => {
                         if !s.warned.get() {
@@ -435,7 +438,10 @@ fn register(m: &mut Mod) {
                         }
                         let forced = s.spare.borrow().contains(&key);
                         let out = strip_ped(g, me, &cat, verbose, forced);
-                        let ok = matches!(&out, Ok(Outcome::Modified { .. }) | Ok(Outcome::Done));
+                        let ok = matches!(
+                            &out,
+                            Ok(Outcome::Modified { .. }) | Ok(Outcome::Done { .. })
+                        );
                         if handle_strip(&s, g, me, &cat, key, out, false) {
                             modified += 1;
                         }
@@ -503,9 +509,12 @@ fn handle_strip(
     mark_done: bool,
 ) -> bool {
     match out {
-        Ok(Outcome::Modified { kept_item }) => {
+        Ok(Outcome::Modified { kept_item, unnamed }) => {
             if mark_done {
                 s.done.borrow_mut().insert(key, ());
+            }
+            if unnamed {
+                reload_for_unnamed(s);
             }
             if !kept_item {
                 if s.bare.borrow().contains(&key) {
@@ -523,9 +532,12 @@ fn handle_strip(
             }
             true
         }
-        Ok(Outcome::Done) => {
+        Ok(Outcome::Done { unnamed }) => {
             if mark_done {
                 s.done.borrow_mut().insert(key, ());
+            }
+            if unnamed {
+                reload_for_unnamed(s);
             }
             false
         }
@@ -534,6 +546,22 @@ fn handle_strip(
             false
         }
     }
+}
+
+/// Reads the wardrobe list again for a ped that wears a piece the list does not name.
+///
+/// The game adds clothes to its wardrobe list as it streams them in, so a piece missing from the
+/// read can appear in a later one. Reading again is the only way to find out. A ped can keep
+/// wearing a piece the list never names (a body mesh, for one), so the reads are spaced to stop a
+/// single such piece from making the mod rebuild the whole list every pass.
+fn reload_for_unnamed(s: &Rc<Store>) {
+    let ticks = s.ticks.get();
+    if ticks < s.reload_at.get() {
+        return;
+    }
+    s.reload_at.set(ticks.saturating_add(UNNAMED_RELOAD_TICKS));
+    *s.catalog.borrow_mut() = None;
+    viper::log!("bare: a ped wears a piece the wardrobe list does not name; reading the list again");
 }
 
 /// Takes the clothing off one ped with the game's per-item call.
@@ -546,10 +574,12 @@ fn strip_ped(
     force_spare: bool,
 ) -> Result<Outcome> {
     if !ped.is_alive() {
-        return Ok(Outcome::Done);
+        return Ok(Outcome::Done { unnamed: false });
     }
     let outfit = Outfit::of(g, ped)?;
     let items = outfit.items(g);
+    // A piece the wardrobe list does not hold at all: a later read may name it as clothing.
+    let unnamed = items.iter().any(|it| !cat.kinds.contains_key(&it.hash));
     if verbose {
         for it in &items {
             let rank = cat.clothing.get(&it.hash).copied().unwrap_or(255);
@@ -559,7 +589,7 @@ fn strip_ped(
     }
     if items.len() <= 1 {
         outfit.release(g);
-        return Ok(Outcome::Done);
+        return Ok(Outcome::Done { unnamed });
     }
     // Only pieces the catalog calls clothing come off. Everything else the ped wears is a body
     // or skin mesh: taking one off makes the ped invisible.
@@ -570,7 +600,7 @@ fn strip_ped(
     let garments = remove.iter().filter(|(rank, _)| *rank != HAIR_RANK).count();
     if garments == 0 && remove.len() <= 1 {
         outfit.release(g);
-        return Ok(Outcome::Done);
+        return Ok(Outcome::Done { unnamed });
     }
 
     let mut kept_item = false;
@@ -599,7 +629,7 @@ fn strip_ped(
     }
     if remove.is_empty() {
         outfit.release(g);
-        return Ok(Outcome::Done);
+        return Ok(Outcome::Done { unnamed });
     }
 
     // The direct call is the one that shows on screen at once. Do not ask the game to dress the
@@ -624,7 +654,7 @@ fn strip_ped(
             );
         }
     }
-    Ok(Outcome::Modified { kept_item })
+    Ok(Outcome::Modified { kept_item, unnamed })
 }
 
 /// Saves what the player wears now, replacing the last save.

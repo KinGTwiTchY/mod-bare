@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.5
+
+- The mod no longer walks the whole wardrobe list every 10 seconds. That list rarely changes, and
+  the walk reads every wardrobe piece in game memory.
+- It now reads the list again only when a ped wears a piece the list does not name at all, because
+  the game can add that piece to the list later. Two reads stay at least 30 seconds apart, so one
+  unnamed piece cannot make the mod rebuild the list on every pass.
+
 ## v0.1.4
 
 - The mod now takes every clothing item off. It only keeps one item on when it has seen the game
