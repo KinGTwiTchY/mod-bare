@@ -41,6 +41,8 @@ const RESCAN_TICKS: u32 = 60;
 const CATALOG_RELOAD_TICKS: u32 = 10;
 /// Hair and facial hair rank: never counted as a garment and never left on in place of one.
 const HAIR_RANK: u8 = 9;
+/// Ranks up to this one are small enough to leave on instead of a garment.
+const SMALL_RANK: u8 = 2;
 
 // The game's wardrobe catalog and kinds table (addresses from the SDK's own slot example).
 // A piece has a kind; the kinds table says if that kind is a body/skin mesh, which the mod
@@ -203,8 +205,10 @@ fn load_catalog() -> Option<Catalog> {
     })
 }
 
+/// How good a kind is to leave on: lower stays on, so the mod takes the big garments first.
 fn rank_of(kind: u32) -> u8 {
-    // 0: small and out of the way, 3: a garment, 9: hair (leave it last).
+    // 0: small and out of the way, 1: footwear, 2: head, 3: torso, 4: other garment,
+    // 5: underwear, 6: legs, 9: hair.
     match kind {
         0xEABE_0032 // gloves
         | 0x7FE8_4E9E // watches
@@ -230,6 +234,7 @@ fn rank_of(kind: u32) -> u8 {
         => 0,
         0xD7C6_BADD // shoes
         | 0x777E_C6EF // boots
+        | 0x7B42_0F92 // socks
         => 1,
         0x9925_C067 // hats
         | 0x119F_1244 // helmets
@@ -245,7 +250,31 @@ fn rank_of(kind: u32) -> u8 {
         | 0xF693_CF81 // chops
         | 0x7C50_AD43 // brows
         => 9,
-        _ => 3,
+        0xB717_4333 // tshirts
+        | 0xC2F6_269A // tshirt
+        | 0x3F50_F104 // tank tops
+        | 0x1B3E_549C // shirts
+        | 0x690F_FEE0 // sweatshirts
+        | 0x70D4_BE6A // hoodies
+        | 0x96B7_9275 // bodice
+        | 0xB82D_0DBA // jackets
+        | 0xAC64_1C9A // gilets
+        | 0x3459_6CE1 // base tops
+        | 0xE067_789F // dress
+        | 0xAC82_AD6B // full body
+        | 0x596D_BAB8 // costume
+        | 0x1FA3_2872 // swimsuit
+        => 3,
+        0x768B_C00A // undies
+        | 0xA997_270C // bras
+        | 0xB26E_035D // lingerie
+        => 5,
+        0x1D4C_528A // pants
+        | 0x9173_11A8 // shorts
+        | 0xA0E3_AB7F // skirts
+        | 0x4E34_7DC1 // base bottoms
+        => 6,
+        _ => 4,
     }
 }
 
@@ -494,10 +523,14 @@ fn strip_ped(
     }
 
     // Taking every garment off makes the game dress the ped in default clothes, which the next
-    // pass strips again: keep the least visible garment instead, and the loop never starts.
-    if garments >= 1 && remove.len() == garments {
-        if let Some((idx, _)) = remove.iter().enumerate().min_by_key(|(_, (rank, _))| *rank) {
-            remove.remove(idx);
+    // pass strips again. Keep a small item instead when the ped wears one: a necklace, shoes, a
+    // hat. Never keep a shirt, pants or other garment back: that left the player's pants on.
+    if remove.len() == garments {
+        let best = remove.iter().enumerate().min_by_key(|(_, (rank, _))| *rank);
+        if let Some((idx, &(rank, _))) = best {
+            if rank <= SMALL_RANK {
+                remove.remove(idx);
+            }
         }
     }
     // Never take every item off either.

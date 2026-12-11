@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.3
+
+- Fixed: the player's pants stayed on. The mod's "leave one item on so the game does not re-dress
+  the ped" rule picked that item by kind alone, and pants tied with the top, so the pants stayed
+  and the top came off. The rule now only leaves a small item on: a necklace, watch, shoes, socks
+  or a hat. It never leaves a shirt, pants, a skirt or underwear on.
+- The mod now takes clothes off in order: underwear, then pants and skirts, then tops, then
+  shoes, socks and hats. Hair comes off last. This also covers a fully bare ped that the game
+  re-dresses: the next pass takes the default clothes off first.
+
 ## v0.1.2
 
 - Fixed: v0.1.1 could make the player invisible. It took off every piece the wardrobe list did not
