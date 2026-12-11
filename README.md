@@ -45,8 +45,9 @@ auto = "false"       # "true" starts with stripping on
 - It reads the list once. If a ped wears a piece the list does not name at all, it reads the list
   again, because the game adds clothes to that list as it streams them in. A read walks every
   wardrobe piece, so a ped that keeps one unnamed piece cannot make the mod read the list more than
-  once every 30 seconds. The player is checked again after each read, so clothes that arrive late
-  still come off.
+  once every 30 seconds.
+- The player is checked on every pass, not once. The game dresses the player again (default jeans
+  and a top) as soon as the last garment comes off, and the mod must see that to keep one item on.
 - A piece the list does not name stays on. Such pieces can be body or skin meshes, and taking one
   off makes the ped invisible.
 - The mod takes the big garments off first: pants, skirts and underwear before tops, and tops
@@ -54,7 +55,8 @@ auto = "false"       # "true" starts with stripping on
 - The mod takes every clothing item off by default. If the game then dresses a ped in default
   clothes, the mod sees it on the next check, keeps that ped's least visible item on and stops
   stripping that ped. It logs `bare: the game dressed a ped again; one item stays on that ped
-  now`, so a strip loop cannot start.
+  now`, so a strip loop cannot start. The player is handled the same way and gets its own log
+  line. The item kept is the least visible one, never pants while a top is there.
 - Hair is an item too. Hair and facial hair come off with the rest.
 - It starts at most 12 peds per second, so a busy street clears over several seconds.
 - A ped the game refuses to change gets 3 tries, then waits 60 seconds.

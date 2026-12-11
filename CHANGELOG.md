@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.6
+
+- Fixed: the player's pants could stay on. The game dresses the player again (default jeans and
+  a top) as soon as the last garment comes off. The mod checked the player only once per wardrobe
+  read, so it did not see that and could not use its spare rule. It now checks the player on every
+  pass, sees the re-dress, and keeps one item on so the game leaves the player alone.
+- When the game dresses the player again, the mod logs `bare: the game dressed the player again;
+  one item stays on now`.
+- The mod now logs `bare: <hash> is still on after the take-off` when a garment it removed is
+  still listed on the player at once. This tells a refused take-off from a re-dress.
+- If the game re-dresses a ped, the spare item stays on when it is the ped's only garment: taking
+  the last garment off makes the game dress the ped again.
+
 ## v0.1.5
 
 - The mod no longer walks the whole wardrobe list every 10 seconds. That list rarely changes, and

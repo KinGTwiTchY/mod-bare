@@ -293,8 +293,6 @@ struct Store {
     failed: RefCell<BTreeMap<[u64; 2], u8>>,
     /// Whether the player's clothing list was logged since the last switch-on.
     player_logged: Cell<bool>,
-    /// Whether the player was handled since the wardrobe list was last re-read.
-    player_stripped: Cell<bool>,
     /// Peds the mod took every garment off.
     bare: RefCell<BTreeSet<[u64; 2]>>,
     /// Peds the game dressed again: these keep one item on from then on.
@@ -324,7 +322,6 @@ fn register(m: &mut Mod) {
         done: RefCell::new(BTreeMap::new()),
         failed: RefCell::new(BTreeMap::new()),
         player_logged: Cell::new(false),
-        player_stripped: Cell::new(false),
         bare: RefCell::new(BTreeSet::new()),
         spare: RefCell::new(BTreeSet::new()),
         reload_at: Cell::new(0),
@@ -343,7 +340,6 @@ fn register(m: &mut Mod) {
             s.done.borrow_mut().clear();
             s.failed.borrow_mut().clear();
             s.player_logged.set(false);
-            s.player_stripped.set(false);
             s.bare.borrow_mut().clear();
             s.spare.borrow_mut().clear();
             *s.catalog.borrow_mut() = None;
@@ -402,8 +398,6 @@ fn register(m: &mut Mod) {
                             );
                         }
                         *s.catalog.borrow_mut() = Some(c);
-                        // A fresh read can name pieces the last one did not: check the player again.
-                        s.player_stripped.set(false);
                     }
                     None => {
                         if !s.warned.get() {
@@ -428,9 +422,10 @@ fn register(m: &mut Mod) {
             let mut modified = 0usize;
             if let Some(me) = me.as_ref() {
                 if let Some(key) = me_key {
-                    // The player is handled once per wardrobe read, not once per pass: the
-                    // game's clothing list grows, and a garment that arrives late still comes off.
-                    if !s.player_stripped.get() && !blocked(&s, &key) {
+                    // The player is checked every pass. The game dresses the player again
+                    // (default jeans and a top) as soon as the last garment comes off, and the
+                    // spare rule can only see that on a later pass.
+                    if !blocked(&s, &key) {
                         // One list of the player's own clothes per switch-on, for diagnosis.
                         let verbose = !s.player_logged.get();
                         if verbose {
@@ -438,15 +433,8 @@ fn register(m: &mut Mod) {
                         }
                         let forced = s.spare.borrow().contains(&key);
                         let out = strip_ped(g, me, &cat, verbose, forced);
-                        let ok = matches!(
-                            &out,
-                            Ok(Outcome::Modified { .. }) | Ok(Outcome::Done { .. })
-                        );
                         if handle_strip(&s, g, me, &cat, key, out, false) {
                             modified += 1;
-                        }
-                        if ok {
-                            s.player_stripped.set(true);
                         }
                     }
                 }
@@ -520,9 +508,15 @@ fn handle_strip(
                 if s.bare.borrow().contains(&key) {
                     // It had no clothes left last time and has some now: the game dressed it.
                     if s.spare.borrow_mut().insert(key) {
-                        viper::log!(
-                            "bare: the game dressed a ped again; one item stays on that ped now"
-                        );
+                        if mark_done {
+                            viper::log!(
+                                "bare: the game dressed a ped again; one item stays on that ped now"
+                            );
+                        } else {
+                            viper::log!(
+                                "bare: the game dressed the player again; one item stays on now"
+                            );
+                        }
                     }
                     let _ = strip_ped(g, ped, cat, false, true);
                     s.done.borrow_mut().remove(&key);
@@ -607,6 +601,12 @@ fn strip_ped(
     if force_spare {
         // The game dressed this ped after it lost every garment. Keep its least visible item on,
         // so the game leaves the ped alone and the mod does not strip the same clothes again.
+        // Keep pants back only when they are the ped's only garment: taking the last one off
+        // makes the game dress the ped again.
+        if remove.len() <= 1 {
+            outfit.release(g);
+            return Ok(Outcome::Done { unnamed });
+        }
         if let Some((idx, _)) = remove.iter().enumerate().min_by_key(|(_, (rank, _))| *rank) {
             remove.remove(idx);
             kept_item = true;
@@ -640,6 +640,12 @@ fn strip_ped(
     let count = remove.len();
     outfit.release(g);
     if verbose {
+        // A piece the game puts back at once shows here: the take-off call did not stick.
+        for &(_, hash) in &remove {
+            if ped.is_wearing(hash).unwrap_or(false) {
+                viper::log!("bare: {hash:08x} is still on after the take-off");
+            }
+        }
         // What is left after both calls: shows whether a top or bottom survives.
         if let Ok(after) = Outfit::of(g, ped) {
             let left = after.items(g);
