@@ -37,6 +37,9 @@ viper::register!(register);
 const PEDS_PER_TICK: usize = 12;
 /// The timer clears its list of handled peds after this many passes, to catch reused handles.
 const RESCAN_TICKS: u32 = 60;
+/// Piece kinds the catalog does not know still come off: treated as a normal garment.
+const UNKNOWN_RANK: u8 = 3;
+
 /// Hair and facial hair rank: never counted as a garment and never left on in place of one.
 const HAIR_RANK: u8 = 9;
 
@@ -245,18 +248,18 @@ struct Store {
     done: RefCell<BTreeMap<[u64; 2], ()>>,
     /// Peds the game would not dress, with the number of failed tries.
     failed: RefCell<BTreeMap<[u64; 2], u8>>,
+    /// Whether the player's clothing list was logged since the last switch-on.
+    player_logged: Cell<bool>,
     ticks: Cell<u32>,
     warned: Cell<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Outcome {
-    /// Nothing left to take off.
+    /// Nothing to do: the ped is dressed down already, or is not alive.
     Done,
     /// Clothes came off.
     Modified,
-    /// The game is not ready for this ped; try again next pass.
-    NotReady,
 }
 
 fn register(m: &mut Mod) {
@@ -267,11 +270,12 @@ fn register(m: &mut Mod) {
         catalog: RefCell::new(None),
         done: RefCell::new(BTreeMap::new()),
         failed: RefCell::new(BTreeMap::new()),
+        player_logged: Cell::new(false),
         ticks: Cell::new(0),
         warned: Cell::new(false),
     });
 
-    m.description("Takes all clothing off the player and the NPCs near them.");
+    m.description("Takes all clothing off the player and every NPC, including NPCs that load later.");
 
     {
         let s = st.clone();
@@ -280,6 +284,7 @@ fn register(m: &mut Mod) {
             s.on.set(on_now);
             s.done.borrow_mut().clear();
             s.failed.borrow_mut().clear();
+            s.player_logged.set(false);
             if !on_now {
                 let _ = g.notify("Clothes stay off; Ctrl+F10 dresses the player");
                 return Ok(());
@@ -350,7 +355,12 @@ fn register(m: &mut Mod) {
             if let Some(me) = me.as_ref() {
                 if let Some(key) = me_key {
                     if !s.done.borrow().contains_key(&key) && !blocked(&s, &key) {
-                        match strip_ped(g, me, &cat) {
+                        // One list of the player's own clothes per switch-on, for diagnosis.
+                        let verbose = !s.player_logged.get();
+                        if verbose {
+                            s.player_logged.set(true);
+                        }
+                        match strip_ped(g, me, &cat, verbose) {
                             Ok(Outcome::Modified) => modified += 1,
                             Ok(Outcome::Done) => {}
                             _ => fail(&s, &key),
@@ -375,7 +385,7 @@ fn register(m: &mut Mod) {
                     continue;
                 }
                 seen += 1;
-                match strip_ped(g, &ped, &cat) {
+                match strip_ped(g, &ped, &cat, false) {
                     Ok(Outcome::Modified) => {
                         modified += 1;
                         s.done.borrow_mut().insert(h.0, ());
@@ -410,35 +420,43 @@ fn fail(s: &Rc<Store>, key: &[u64; 2]) {
 
 /// Takes the clothing off one ped by editing its outfit and dressing it in the result.
 /// The game falls back to default clothes when nothing is left, so one small item stays.
-fn strip_ped(g: &Game<'_>, ped: &Ped<'_>, cat: &BTreeMap<u32, u8>) -> Result<Outcome> {
+fn strip_ped(
+    g: &Game<'_>,
+    ped: &Ped<'_>,
+    cat: &BTreeMap<u32, u8>,
+    verbose: bool,
+) -> Result<Outcome> {
     if !ped.is_alive() {
         return Ok(Outcome::Done);
     }
     let outfit = Outfit::of(g, ped)?;
     let items = outfit.items(g);
+    if verbose {
+        for it in &items {
+            let rank = cat.get(&it.hash).copied().unwrap_or(255);
+            viper::log!("bare: player item {:08x} rank {rank}", it.hash);
+        }
+    }
     if items.len() <= 1 {
         outfit.release(g);
         return Ok(Outcome::Done);
     }
-
     // Hair does not count as clothing: the game still resets a ped that wears only hair.
-    let garments = items
-        .iter()
-        .filter(|it| matches!(cat.get(&it.hash), Some(&r) if r != HAIR_RANK))
-        .count();
+    // Pieces the catalog does not list are taken as garments: the player's own clothes are not
+    // always in the wardrobe list, and skipping them left the pants on.
     let mut remove: Vec<(u8, u32)> = items
         .iter()
-        .filter_map(|it| cat.get(&it.hash).map(|&rank| (rank, it.hash)))
+        .map(|it| (cat.get(&it.hash).copied().unwrap_or(UNKNOWN_RANK), it.hash))
         .collect();
-    if remove.is_empty() {
+    let garments = remove.iter().filter(|(rank, _)| *rank != HAIR_RANK).count();
+    if garments == 0 && remove.len() <= 1 {
         outfit.release(g);
         return Ok(Outcome::Done);
     }
 
     // Taking every garment off makes the game dress the ped in default clothes, which the next
     // pass strips again: keep the least visible garment instead, and the loop never starts.
-    let garments_off = remove.iter().filter(|(rank, _)| *rank != HAIR_RANK).count();
-    if garments > 0 && garments_off >= garments {
+    if garments >= 1 && remove.len() == garments {
         if let Some((idx, _)) = remove.iter().enumerate().min_by_key(|(_, (rank, _))| *rank) {
             remove.remove(idx);
         }
@@ -452,24 +470,29 @@ fn strip_ped(g: &Game<'_>, ped: &Ped<'_>, cat: &BTreeMap<u32, u8>) -> Result<Out
         return Ok(Outcome::Done);
     }
 
-    let mut removed = 0usize;
+    // The direct call is the one that shows on screen at once. Do not ask the game to dress the
+    // ped in an edited outfit: that streaming request kept timing out and adds GPU work.
     for &(_, hash) in &remove {
-        if outfit.remove(g, hash).is_ok() {
-            removed += 1;
+        let _ = ped.take_off(hash);
+    }
+    let count = remove.len();
+    outfit.release(g);
+    if verbose {
+        // What is left after both calls: shows whether a top or bottom survives.
+        if let Ok(after) = Outfit::of(g, ped) {
+            let left = after.items(g);
+            after.release(g);
+            let mut line = alloc::string::String::new();
+            for it in &left {
+                let _ = core::fmt::Write::write_fmt(&mut line, format_args!(" {:08x}", it.hash));
+            }
+            viper::log!(
+                "bare: player left with {} items ({count} taken off):{line}",
+                left.len()
+            );
         }
     }
-    if removed == 0 {
-        outfit.release(g);
-        return Ok(Outcome::NotReady);
-    }
-
-    let applied = outfit.apply(g, ped, |_g, _r| Ok(())).is_ok();
-    outfit.release(g);
-    Ok(if applied {
-        Outcome::Modified
-    } else {
-        Outcome::NotReady
-    })
+    Ok(Outcome::Modified)
 }
 
 /// Saves what the player wears now, replacing the last save.

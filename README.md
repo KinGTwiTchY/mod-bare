@@ -3,7 +3,7 @@
 A VIper mod for GTA VI. It takes the clothing off the player and off every NPC the game loads.
 
 **Ctrl+F9** switches stripping on or off. **Ctrl+F10** puts the player's own clothes back and
-switches stripping off.
+switches stripping off. Copy `viper_bare.toml` next to the DLL to use other keys.
 
 While stripping is on:
 
@@ -41,13 +41,14 @@ auto = "false"       # "true" starts with stripping on
 
 - The mod reads the game's wardrobe list and the kinds table to tell clothing from body and skin
   parts. It never takes a body part off.
-- It edits the ped's own outfit and then dresses the ped with the result. That path works for
-  NPCs, which the simpler per-item call does not cover.
+- Each clothing item comes off with the game's own per-item call, which changes the ped at once.
+- The wardrobe list does not know every item. Some of the player's own clothes have hashes that
+  are not in it. The mod takes those off too, as a normal garment.
 - The game dresses a ped in default clothes when no item is left. The mod therefore leaves one
   small item on (a necklace, watch, ring and the like). Without it, the game puts clothes back.
 - Hair is an item too. Hair and facial hair come off with the rest.
 - It starts at most 12 peds per second, so a busy street clears over several seconds.
-- A ped the game refuses to dress gets 3 tries, then waits 60 seconds.
+- A ped the game refuses to change gets 3 tries, then waits 60 seconds.
 
 ## Build
 
