@@ -1,7 +1,7 @@
 [package]
 name = "viper-bare"
 description = "Takes all clothing off the player and every NPC, including NPCs that load later."
-version = "0.1.9"
+version = "0.1.10"
 edition = "2021"
 publish = false
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.10
+
+- No change to what the mod does. The code is the same as v0.1.9.
+- Added: the README now explains how to build a DLL with no local paths in it and still keep the
+  `/NOENTRY` and `/NODEFAULTLIB` link flags. A build that loses those flags gets an entry point,
+  and the launcher refuses it.
+
 ## v0.1.9
 
 - Changed: the mod now keeps only hair, facial hair, tattoos, watches, necklaces and other
