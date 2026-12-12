@@ -81,6 +81,33 @@ cargo build --release --locked
 
 The DLL is `target/x86_64-pc-windows-msvc/release/viper_bare.dll`.
 
+### A build with no local paths (for the store and for releases)
+
+The build writes your own paths into the DLL. Do not ship that DLL to the store.
+
+A `RUSTFLAGS` setting on the command line **replaces** the flags in `.cargo/config.toml`. If you
+strip the paths that way, the linker loses `/NOENTRY` and `/NODEFAULTLIB`. The DLL then has an
+entry point, and VIper refuses it with: `mod: has an entry point (link it with /NOENTRY; see the
+example mod's .cargo/config.toml)`.
+
+Give the same command the three link flags as well as the path settings:
+
+```sh
+RUSTFLAGS="-C link-arg=/NOENTRY -C link-arg=/NODEFAULTLIB -C link-arg=/DYNAMICBASE \
+--remap-path-prefix=C:/Users/Admin=. --remap-path-prefix=C:\\Users\\Admin=. \
+--remap-path-prefix=E:/gta6=. --remap-path-prefix=E:\\gta6=." cargo build --release --locked
+```
+
+Change the paths to your own. You need each path twice, once with `/` and once with `\`, because
+the DLL holds both forms.
+
+Check the DLL before you ship it:
+
+- the entry point is 0. Read the `AddressOfEntryPoint` field in the PE header. The field is at
+  offset `0x10` in the optional header, which starts at the `PE` header plus 24 bytes;
+- the file holds no `Users` or `gta6` text: `grep -a -c Users viper_bare.dll` prints `0`;
+- the build prints no error.
+
 The mod needs VIper 0.2.25-beta.2. The game's wardrobe addresses are for the game build that
 version targets. A new game build can move them; the mod then logs
 `the game's wardrobe code does not match` in `viper-bare.log` and does nothing.
