@@ -49,7 +49,7 @@ const RESCAN_TICKS: u32 = 60;
 /// the game streams clothes in, and reading it does not change that. One unnamed piece must
 /// therefore not make the mod read the whole list on every pass.
 const UNNAMED_RELOAD_TICKS: u32 = 30;
-/// Hair and facial hair rank: never counted as a garment and never left on in place of one.
+/// Hair and facial hair rank: never taken off. See `strip_ped` for why.
 const HAIR_RANK: u8 = 9;
 /// Ranks up to this one are small enough to leave on instead of a garment.
 const SMALL_RANK: u8 = 2;
@@ -627,12 +627,18 @@ fn strip_ped(
     }
     // Only pieces the catalog calls clothing come off. Everything else the ped wears is a body
     // or skin mesh: taking one off makes the ped invisible.
+    //
+    // Hair and facial hair stay on. The wardrobe list calls them clothing, but the game draws
+    // them on the head: taking them off leaves a bald ped with no brows, beard or mustache, which
+    // looks broken and is not a garment coming off. The mod therefore drops them from the list
+    // of pieces to take off, and they can never be the one item the mod leaves on either.
     let mut remove: Vec<(u8, u32)> = items
         .iter()
         .filter_map(|it| cat.clothing.get(&it.hash).map(|&rank| (rank, it.hash)))
+        .filter(|(rank, _)| *rank != HAIR_RANK)
         .collect();
-    let garments = remove.iter().filter(|(rank, _)| *rank != HAIR_RANK).count();
-    if garments == 0 && remove.len() <= 1 {
+    let garments = remove.len();
+    if garments == 0 {
         outfit.release(g);
         return Ok(Outcome::Done { unnamed });
     }
@@ -651,7 +657,7 @@ fn strip_ped(
             remove.remove(idx);
             kept_item = true;
         }
-    } else if remove.len() == garments {
+    } else {
         // Take every garment off, but leave a small item on when the ped wears one: a necklace,
         // shoes, a hat. Never keep a shirt or pants back: that left the player's pants on.
         let best = remove.iter().enumerate().min_by_key(|(_, (rank, _))| *rank);

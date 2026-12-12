@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.8
+
+- Fixed: the mod took hair and facial hair off peds. The game lists them as clothing, so they came
+  off with the rest and left peds bald with no brows or beard. Hair and facial hair now stay on.
+- They can no longer be the one item the mod leaves on when the game dresses a ped again, so a
+  spare item is always a real garment or accessory.
+
 ## v0.1.7
 
 - Fixed: NPCs could walk around dressed. The mod stopped checking a ped once it had no clothes

@@ -51,7 +51,7 @@ auto = "false"       # "true" starts with stripping on
 - A piece the list does not name stays on. Such pieces can be body or skin meshes, and taking one
   off makes the ped invisible.
 - The mod takes the big garments off first: pants, skirts and underwear before tops, and tops
-  before shoes and hats. Hair comes off last.
+  before shoes and hats.
 - The mod takes every clothing item off by default. If the game then dresses a ped in default
   clothes, the mod sees it on the next pass, keeps that ped's least visible item on and stops
   stripping that ped. It logs `bare: the game dressed a ped again; one item stays on that ped
@@ -61,7 +61,9 @@ auto = "false"       # "true" starts with stripping on
   puts on it come off at once. At most 24 such peds get this check per pass; the rest wait for
   the next pass. This budget is separate, so a crowd of bare peds cannot stop a new ped from
   being stripped.
-- Hair is an item too. Hair and facial hair come off with the rest.
+- Hair and facial hair stay on. The game lists them as clothing, but it draws them on the head.
+  Taking them off leaves a bald ped with no brows or beard, which looks broken. They can never be
+  the one item the mod leaves on either.
 - It starts at most 12 new peds per second, so a busy street clears over several seconds.
 - A ped the game refuses to change gets 3 tries, then waits 60 seconds.
 - Every 60 seconds the mod forgets the peds it knows. A new ped that takes the game handle of a
