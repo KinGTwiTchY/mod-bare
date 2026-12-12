@@ -49,10 +49,7 @@ const RESCAN_TICKS: u32 = 60;
 /// the game streams clothes in, and reading it does not change that. One unnamed piece must
 /// therefore not make the mod read the whole list on every pass.
 const UNNAMED_RELOAD_TICKS: u32 = 30;
-/// Hair and facial hair rank: never taken off. See `strip_ped` for why.
-const HAIR_RANK: u8 = 9;
-/// Ranks up to this one are small enough to leave on instead of a garment.
-const SMALL_RANK: u8 = 2;
+
 
 // The game's wardrobe catalog and kinds table (addresses from the SDK's own slot example).
 // A piece has a kind; the kinds table says if that kind is a body/skin mesh, which the mod
@@ -196,8 +193,9 @@ fn load_catalog() -> Option<Catalog> {
             let kind = m.get::<u32>(r + PIECE_KIND).unwrap_or(0);
             if kind != 0 {
                 kinds.insert(hash, kind);
-                // Only kinds the kinds table marks as not body/skin may come off.
-                if kept.get(&kind).copied() == Some(false) {
+                // Only kinds the kinds table marks as not body/skin may come off, and not the
+                // kinds that stay on (hair, jewellery, hats): see `stays_on`.
+                if kept.get(&kind).copied() == Some(false) && !stays_on(kind) {
                     out.insert(hash, rank_of(kind));
                 }
                 break;
@@ -215,10 +213,47 @@ fn load_catalog() -> Option<Catalog> {
     })
 }
 
+/// Kinds the mod never takes off.
+///
+/// These are not clothes in the sense the mod uses. Hair and facial hair are drawn on the head: a
+/// ped without them looks broken, so they stay. Tattoos and body paint lie on the skin, so they
+/// stay. Watches, necklaces, rings, bracelets, anklets, piercings, body chains, glasses and hats
+/// show almost no skin and are worn on purpose, so they stay too. Every other kind that the kinds
+/// table does not mark as body or skin comes off.
+fn stays_on(kind: u32) -> bool {
+    matches!(
+        kind,
+        // hair and facial hair
+        0x864B_03AE // hair
+        | 0x50FA_3613 // wigs
+        | 0x44D2_709F // beard
+        | 0x129C_4311 // stubble
+        | 0x1A19_EE85 // mustache
+        | 0x5A0F_0F72 // chin hair
+        | 0xF693_CF81 // chops
+        | 0x7C50_AD43 // brows
+        // jewellery
+        | 0x7FE8_4E9E // watches
+        | 0x284F_1925 // necklaces
+        | 0x7939_AA29 // rings
+        | 0xE42F_A6F7 // bracelets
+        | 0x192E_2C0B // bracelet left
+        | 0xC612_EE21 // anklets
+        | 0x8009_30D2 // body piercings
+        | 0x30A1_9102 // body chains
+        // head gear, glasses included
+        | 0x9925_C067 // hats
+        | 0x119F_1244 // helmets
+        | 0xB8F8_D0AE // bandanas
+        | 0xBCC9_A791 // headphones
+    )
+}
+
 /// How good a kind is to leave on: lower stays on, so the mod takes the big garments first.
+/// The kinds `stays_on` names never reach this function.
 fn rank_of(kind: u32) -> u8 {
-    // 0: small and out of the way, 1: footwear, 2: head, 3: torso, 4: other garment,
-    // 5: underwear, 6: legs, 9: hair.
+    // 0: small and out of the way, 1: footwear, 3: torso, 4: other garment, 5: underwear,
+    // 6: legs.
     match kind {
         0xEABE_0032 // gloves
         | 0x7FE8_4E9E // watches
@@ -628,17 +663,14 @@ fn strip_ped(
     // Only pieces the catalog calls clothing come off. Everything else the ped wears is a body
     // or skin mesh: taking one off makes the ped invisible.
     //
-    // Hair and facial hair stay on. The wardrobe list calls them clothing, but the game draws
-    // them on the head: taking them off leaves a bald ped with no brows, beard or mustache, which
-    // looks broken and is not a garment coming off. The mod therefore drops them from the list
-    // of pieces to take off, and they can never be the one item the mod leaves on either.
+    // Hair, facial hair, jewellery and hats are not in the clothing map: `stays_on` keeps them
+    // out when the list is read, so they never come off and can never be the one item the mod
+    // leaves on.
     let mut remove: Vec<(u8, u32)> = items
         .iter()
         .filter_map(|it| cat.clothing.get(&it.hash).map(|&rank| (rank, it.hash)))
-        .filter(|(rank, _)| *rank != HAIR_RANK)
         .collect();
-    let garments = remove.len();
-    if garments == 0 {
+    if remove.is_empty() {
         outfit.release(g);
         return Ok(Outcome::Done { unnamed });
     }
@@ -647,7 +679,7 @@ fn strip_ped(
     if force_spare {
         // The game dressed this ped after it lost every garment. Keep its least visible item on,
         // so the game leaves the ped alone and the mod does not strip the same clothes again.
-        // Keep pants back only when they are the ped's only garment: taking the last one off
+        // Keep that item back only when more than one garment is left: taking the last one off
         // makes the game dress the ped again.
         if remove.len() <= 1 {
             outfit.release(g);
@@ -657,17 +689,9 @@ fn strip_ped(
             remove.remove(idx);
             kept_item = true;
         }
-    } else {
-        // Take every garment off, but leave a small item on when the ped wears one: a necklace,
-        // shoes, a hat. Never keep a shirt or pants back: that left the player's pants on.
-        let best = remove.iter().enumerate().min_by_key(|(_, (rank, _))| *rank);
-        if let Some((idx, &(rank, _))) = best {
-            if rank <= SMALL_RANK {
-                remove.remove(idx);
-                kept_item = true;
-            }
-        }
     }
+    // No other item stays on. Shoes, gloves, belts and bags come off with the rest; a spare item
+    // is only kept on a ped that the game dressed again, and that is handled above.
     // Never take every item off either.
     if remove.len() >= items.len() {
         remove.truncate(items.len() - 1);

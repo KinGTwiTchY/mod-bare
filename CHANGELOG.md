@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.9
+
+- Changed: the mod now keeps only hair, facial hair, tattoos, watches, necklaces and other
+  jewellery, glasses and hats on. Every other clothing item comes off, including shoes, gloves,
+  belts and bags, which the old rule sometimes left on.
+- The pieces that stay on are dropped from the clothing list at read time. They never come off and
+  are never the one item the mod leaves on when the game dresses a ped again.
+
 ## v0.1.8
 
 - Fixed: the mod took hair and facial hair off peds. The game lists them as clothing, so they came
