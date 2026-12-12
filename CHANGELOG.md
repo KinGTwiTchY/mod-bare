@@ -6,6 +6,7 @@
 - Added: the README now explains how to build a DLL with no local paths in it and still keep the
   `/NOENTRY` and `/NODEFAULTLIB` link flags. A build that loses those flags gets an entry point,
   and the launcher refuses it.
+- Added: the release now holds `viper_bare.toml`, the default settings file, next to the DLL.
 
 ## v0.1.9
 

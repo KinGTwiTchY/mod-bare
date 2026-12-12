@@ -1,0 +1,9 @@
+# Bare: default settings. Copy this file next to viper_bare.dll to change a key or the timer.
+
+[keys]
+strip_all = "Ctrl+F9"     # switch stripping on or off
+dress_player = "Ctrl+F10" # put the player's saved clothes back
+
+[mod]
+interval_ms = "1000" # how often the mod looks for clothes to take off
+auto = "false"       # "true" starts with stripping on
