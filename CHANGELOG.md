@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.7
+
+- Fixed: NPCs could walk around dressed. The mod stopped checking a ped once it had no clothes
+  left, and the game dresses such a ped again in default clothes a second or two later. The mod
+  only looked at that ped again after a full rescan, so the default clothes stayed on.
+- The mod now checks every bare ped on every pass, so those clothes come off at once. At most 24
+  bare peds get this check per pass, and this budget is separate from the 12 new peds per pass.
+- Fixed: a new ped could take the game handle of a ped that is gone, inherit its bare or spare
+  state and keep one item on. The mod now drops the bare and spare state of peds that are gone,
+  every 60 seconds.
+
 ## v0.1.6
 
 - Fixed: the player's pants could stay on. The game dresses the player again (default jeans and

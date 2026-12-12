@@ -35,6 +35,12 @@ viper::register!(register);
 
 /// How many peds the timer starts stripping each pass.
 const PEDS_PER_TICK: usize = 12;
+/// How many peds that already lost every garment the timer checks again each pass.
+///
+/// The game dresses such a ped again in default clothes a second or two after the last garment
+/// comes off. Only these peds need the quick check, and one check costs one outfit read, so a
+/// street full of bare peds does not slow the pass down.
+const WATCH_PER_TICK: usize = 24;
 /// The timer clears its list of handled peds after this many passes, to catch reused handles.
 const RESCAN_TICKS: u32 = 60;
 /// The shortest gap between two wardrobe reads, in passes.
@@ -297,6 +303,9 @@ struct Store {
     bare: RefCell<BTreeSet<[u64; 2]>>,
     /// Peds the game dressed again: these keep one item on from then on.
     spare: RefCell<BTreeSet<[u64; 2]>>,
+    /// Peds seen since the last rescan. The game reuses entity handles, so a new ped must not
+    /// inherit the bare or spare state of a ped that is gone.
+    alive: RefCell<BTreeSet<[u64; 2]>>,
     /// The first pass in which the wardrobe list may be read again.
     reload_at: Cell<u32>,
     ticks: Cell<u32>,
@@ -324,6 +333,7 @@ fn register(m: &mut Mod) {
         player_logged: Cell::new(false),
         bare: RefCell::new(BTreeSet::new()),
         spare: RefCell::new(BTreeSet::new()),
+        alive: RefCell::new(BTreeSet::new()),
         reload_at: Cell::new(0),
         ticks: Cell::new(0),
         warned: Cell::new(false),
@@ -342,6 +352,7 @@ fn register(m: &mut Mod) {
             s.player_logged.set(false);
             s.bare.borrow_mut().clear();
             s.spare.borrow_mut().clear();
+            s.alive.borrow_mut().clear();
             *s.catalog.borrow_mut() = None;
             if !on_now {
                 let _ = g.notify("Clothes stay off; Ctrl+F10 dresses the player");
@@ -385,6 +396,14 @@ fn register(m: &mut Mod) {
             if ticks % RESCAN_TICKS == 0 {
                 s.done.borrow_mut().clear();
                 s.failed.borrow_mut().clear();
+                // Forget peds that are gone, so a ped that takes one of their handles does not
+                // start out marked bare or spare.
+                {
+                    let alive = s.alive.borrow();
+                    s.bare.borrow_mut().retain(|k| alive.contains(k));
+                    s.spare.borrow_mut().retain(|k| alive.contains(k));
+                }
+                s.alive.borrow_mut().clear();
             }
             if s.catalog.borrow().is_none() {
                 match load_catalog() {
@@ -419,6 +438,10 @@ fn register(m: &mut Mod) {
                 .as_ref()
                 .and_then(|p| p.entity().handle().ok())
                 .map(|h| h.0);
+            // The player has no place in the ped list below, so keep it in the seen set here.
+            if let Some(key) = me_key {
+                s.alive.borrow_mut().insert(key);
+            }
             let mut modified = 0usize;
             if let Some(me) = me.as_ref() {
                 if let Some(key) = me_key {
@@ -441,21 +464,34 @@ fn register(m: &mut Mod) {
             }
 
             let mut seen = 0usize;
+            let mut watched = 0usize;
             for ped in g.peds() {
-                if seen >= PEDS_PER_TICK {
-                    break;
-                }
                 let Ok(h) = ped.entity().handle() else {
                     continue;
                 };
-                if Some(h.0) == me_key || s.done.borrow().contains_key(&h.0) {
+                s.alive.borrow_mut().insert(h.0);
+                if Some(h.0) == me_key {
                     continue;
+                }
+                if s.bare.borrow().contains(&h.0) {
+                    // It lost every garment: check it again on every pass. The game dresses it
+                    // again in default clothes within a second or two, and the mod must see that
+                    // to keep one item on the ped. These checks have their own budget, so a crowd
+                    // of bare peds cannot stop a new ped from being stripped.
+                    if watched >= WATCH_PER_TICK {
+                        continue;
+                    }
+                    watched += 1;
+                } else {
+                    if seen >= PEDS_PER_TICK || s.done.borrow().contains_key(&h.0) {
+                        continue;
+                    }
+                    seen += 1;
                 }
                 // A ped the game will not dress: do not retry it every pass.
                 if blocked(&s, &h.0) {
                     continue;
                 }
-                seen += 1;
                 let forced = s.spare.borrow().contains(&h.0);
                 let out = strip_ped(g, &ped, &cat, false, forced);
                 if handle_strip(&s, g, &ped, &cat, h.0, out, true) {
@@ -507,6 +543,7 @@ fn handle_strip(
             if !kept_item {
                 if s.bare.borrow().contains(&key) {
                     // It had no clothes left last time and has some now: the game dressed it.
+                    s.bare.borrow_mut().remove(&key);
                     if s.spare.borrow_mut().insert(key) {
                         if mark_done {
                             viper::log!(
@@ -518,10 +555,13 @@ fn handle_strip(
                             );
                         }
                     }
+                    // Keep the least visible item on and leave the ped alone from now on.
                     let _ = strip_ped(g, ped, cat, false, true);
-                    s.done.borrow_mut().remove(&key);
                 } else {
+                    // It lost every garment: watch it on every pass, so the game's re-dress
+                    // shows up before the ped walks away dressed.
                     s.bare.borrow_mut().insert(key);
+                    s.done.borrow_mut().remove(&key);
                 }
             }
             true

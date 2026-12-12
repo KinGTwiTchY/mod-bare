@@ -18,7 +18,7 @@ dependencies = [
 
 [[package]]
 name = "viper-bare"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "viper",
  "viper-rt",
